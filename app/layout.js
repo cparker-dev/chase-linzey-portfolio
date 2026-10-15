@@ -1,7 +1,6 @@
 export const metadata = {
-  title: "Chase Linzey — Landscape Architecture",
-  description:
-    "Portfolio of Chase Linzey, landscape architect based in Tucson, AZ. BLA from the University of Arizona — CAPLA.",
+  title: "Chase Linzey — Landscape Designer & Landscape Architecture",
+  description: "Portfolio of Chase Linzey, a landscape designer at Innovations Design Group in Orlando, Florida, and University of Arizona Bachelor of Landscape Architecture graduate.",
 };
 
 export default function RootLayout({ children }) {
