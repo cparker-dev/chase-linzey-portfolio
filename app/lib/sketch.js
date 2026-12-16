@@ -73,6 +73,7 @@ export function useCanvas(aspect = 1.6) {
       const a = typeof aspect === "function" ? aspect(w) : aspect;
       const h = Math.round(w / a);
       const c = canvasRef.current, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (!c || !w) return; // sketch was switched away, or not laid out yet
       c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
       c.style.width = w + "px"; c.style.height = h + "px";
       c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);

@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "blur": "node scripts/blur.mjs",
+    "prebuild": "node scripts/blur.mjs",
     "build": "next build",
     "start": "next start"
   },

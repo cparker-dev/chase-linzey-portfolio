@@ -8,8 +8,19 @@ export const SITE = {
   role: "Landscape Designer",
   status: "Pursuing licensure in landscape architecture",
   location: "Orlando, Florida",
+  availability: "Open to opportunities",
   heroLine: "Thoughtful places, built around people and the land they share.",
   heroImage: "/images/rio-rico-asla-1.jpg",
+
+  // Rotating hero images. `focus` is the part of the board to keep in frame
+  // ("x% y%"), and `zoom` crops in past the board's titles and labels.
+  // Clicking the hero opens the full, uncropped board.
+  heroSlides: [
+    { src: "/images/rio-rico-asla-1.jpg", focus: "50% 82%", zoom: 1.16, caption: "Rio Rico Frontage Road — ASLA submission", alt: "Rendering of a shaded, tree-lined streetscape from the Rio Rico Frontage Road project" },
+    { src: "/images/capstone-14.jpg", focus: "30% 48%", zoom: 1.25, caption: "Convivial Landscapes — natural habitat meander", alt: "Rendering of a desert habitat path with native trees and birds, from the Convivial Landscapes capstone" },
+    { src: "/images/capstone-15.jpg", focus: "25% 60%", zoom: 1.3, caption: "Convivial Landscapes — shaded walking path", alt: "Rendering of a shaded, curving walking path with a person and dog, from the Convivial Landscapes capstone" },
+    { src: "/images/capstone-16.jpg", focus: "0% 50%", zoom: 1.35, caption: "Convivial Landscapes — study model", alt: "Close-up photos of a physical site model with trees and planting" },
+  ],
 
 
   // Images in the scrolling strip
@@ -22,7 +33,7 @@ export const SITE = {
 
   about: {
     paragraphs: [
-      "I'm a landscape designer at Innovations Design Group, an architecture and planning firm in Orlando, Florida, where I work on residential and commercial projects from early concept through design development: site plans, planting and material selections, drawings, and presentation graphics.",
+      "I'm a landscape designer based in Orlando, Florida, and I'm open to new opportunities. Most recently I worked at Innovations Design Group, an architecture and planning firm, on residential and commercial projects from early concept through design development: site plans, planting and material selections, drawings, and presentation graphics.",
       "I hold a Bachelor of Landscape Architecture from the University of Arizona and am working toward licensure as a landscape architect. My interest is in outdoor environments that balance people, place, and the natural systems around them — from native, water-wise planting to public spaces that bring communities together.",
       "Outside of design, I enjoy history, sports, and building computers.",
     ],
@@ -42,8 +53,7 @@ export const SITE = {
       role: "Landscape Designer",
       org: "Innovations Design Group",
       meta: "Full-time · On-site · Orlando, Florida",
-      period: "Jul 2026 — Present",
-      current: true,
+      period: "Jul 2026 — Dec 2026",
       bullets: [
         "Develop landscape design concepts, site plans, and visual presentations for residential and commercial projects",
         "Assist with planting plans, material selections, and overall outdoor space design",

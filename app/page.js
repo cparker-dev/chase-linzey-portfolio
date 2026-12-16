@@ -1,9 +1,16 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from "react";
+import { flushSync } from "react-dom";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
 import { SITE, FILTERS } from "./data";
 import { makeNoise, contours, useLoop, reducedMotion } from "./lib/sketch";
+import { Lightbox, Photo, useLockScroll, useDialogFocus, useSwipe, prefersReducedMotion } from "./ui";
+
+// Smooth page-level morphs (card → project, filter reshuffles) where the
+// browser supports View Transitions; everywhere else it just updates.
+const canMorph = () => typeof document !== "undefined" && "startViewTransition" in document && !prefersReducedMotion();
 
 const SECTIONS = [
   { id: "about", label: "About" },
@@ -69,29 +76,6 @@ function Divider({ seed = 1 }) {
       </svg>
     </div>
   );
-}
-
-// Horizontal swipe on touch screens
-function useSwipe(onLeft, onRight) {
-  const start = useRef(null);
-  return {
-    onTouchStart: (e) => { start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; },
-    onTouchEnd: (e) => {
-      if (!start.current) return;
-      const dx = e.changedTouches[0].clientX - start.current.x, dy = e.changedTouches[0].clientY - start.current.y;
-      start.current = null;
-      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) (dx < 0 ? onLeft : onRight)();
-    },
-  };
-}
-
-function useLockScroll(active) {
-  useEffect(() => {
-    if (!active) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = prev; };
-  }, [active]);
 }
 
 // ── Nav ──────────────────────────────────────────────────────
@@ -178,35 +162,138 @@ function Topo({ dark = false }) {
   return <div className={`topo ${dark ? "topo-dark" : ""}`} ref={wrap} aria-hidden="true"><canvas ref={cv} /></div>;
 }
 
-function Marquee() {
+// Which project a strip image belongs to, for the viewer caption
+const projectFor = (src) => SITE.projects.find((p) => p.images.includes(src));
+
+function Marquee({ onOpen }) {
   const imgs = SITE.marquee;
   return (
-    <div className="marquee" aria-hidden="true">
+    <div className="marquee">
       <div className="marquee-track">
-        {[...imgs, ...imgs].map((src, i) => (
-          <div className="marquee-item" key={i}><Image src={src} alt="" fill sizes="300px" /></div>
-        ))}
+        {[...imgs, ...imgs].map((src, i) => {
+          const copy = i >= imgs.length;
+          const p = projectFor(src);
+          return (
+            <button
+              className="marquee-item" key={i} onClick={() => onOpen(i % imgs.length)}
+              aria-label={copy ? undefined : `Open ${p ? p.title : "image"} full screen`}
+              aria-hidden={copy || undefined} tabIndex={copy ? -1 : undefined}
+            >
+              <Photo src={src} alt="" fill sizes="300px" />
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 // ── Hero ─────────────────────────────────────────────────────
+const SLIDE_MS = 6500;
+const HEADLINE = [["Thoughtful"], ["places,"], ["built"], ["around"], ["people", true], ["and"], ["the"], ["land"], ["they"], ["share."]];
+
+function HeroCarousel({ onOpen, holding }) {
+  const slides = SITE.heroSlides;
+  const n = slides.length;
+  const [i, setI] = useState(0);
+  const [prev, setPrev] = useState(-1);
+  const [mounted, setMounted] = useState(1); // slides load one step ahead, never all at once
+  const [paused, setPaused] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const [still, setStill] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => setStill(prefersReducedMotion()), []);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const o = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), { threshold: 0.15 });
+    o.observe(el); return () => o.disconnect();
+  }, []);
+  const show = (k) => {
+    if (k === i) return;
+    setPrev(i);
+    setI(k);
+    setMounted((m) => Math.max(m, Math.min(n, k + 2)));
+  };
+  const running = !still && !paused && !hover && visible && !holding;
+  const cur = slides[i];
+
+  return (
+    <div
+      className={`hero-image ${running ? "" : "is-held"}`} ref={ref}
+      onPointerEnter={(e) => e.pointerType === "mouse" && setHover(true)}
+      onPointerLeave={() => setHover(false)}
+    >
+      <button className="hero-frame" onClick={() => onOpen(i)} aria-label={`Open full image: ${cur.caption}`}>
+        {slides.slice(0, mounted).map((s, k) => (
+          <div
+            key={s.src}
+            className={`hero-slide ${k === i ? "on" : ""} ${k === prev ? "was" : ""}`}
+            style={{ "--z": s.zoom || 1, "--focus": s.focus || "50% 50%" }}
+            aria-hidden={k !== i}
+          >
+            <Photo
+              src={s.src} alt={s.alt} fill priority={k === 0} sizes="(max-width: 1200px) 100vw, 1100px"
+              onLoad={k === 0 ? () => setMounted((m) => Math.max(m, 2)) : undefined}
+            />
+          </div>
+        ))}
+        <span className="hero-expand" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="14" height="14"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          View full board
+        </span>
+      </button>
+      <span className="hero-caption" key={cur.caption} aria-live="polite">{cur.caption}</span>
+      {n > 1 && (
+        <div className="hero-ctrl">
+          {slides.map((s, k) => (
+            <button key={s.src} className={`hero-dot ${k === i ? "on" : ""}`} onClick={() => show(k)} aria-label={`Show image ${k + 1}: ${s.caption}`} aria-current={k === i}>
+              {k === i && !still && (
+                <i key={i} style={{ animationDuration: `${SLIDE_MS}ms`, animationPlayState: running ? "running" : "paused" }}
+                  onAnimationEnd={() => show((i + 1) % n)} />
+              )}
+            </button>
+          ))}
+          {!still && (
+            <button className="hero-pause" onClick={() => setPaused(!paused)} aria-label={paused ? "Play slideshow" : "Pause slideshow"}>
+              {paused
+                ? <svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 1.5v9l7.5-4.5z" fill="currentColor" /></svg>
+                : <svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 1.5h2v9H3zM7 1.5h2v9H7z" fill="currentColor" /></svg>}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Hero() {
+  const [view, setView] = useState(null); // { items, start, title }
+  const heroItems = SITE.heroSlides.map((s) => ({ src: s.src, alt: s.alt, caption: s.caption }));
+  const stripItems = SITE.marquee.map((src) => {
+    const p = projectFor(src);
+    return { src, alt: p ? `${p.title} board` : "Project board", caption: p ? `${p.title} · ${p.subtitle}` : "" };
+  });
   return (
     <section className="hero" id="top">
       <Topo />
       <div className="wrap">
         <div className="hero-grid">
-          <Reveal>
-            <div className="eyebrow">{SITE.role} · {SITE.location}</div>
-            <h1>
-              Thoughtful places, built around <em>people</em> and the land they share.
+          <div className="hero-copy">
+            <div className="eyebrow hero-in" style={{ "--d": "0ms" }}>{SITE.role} · {SITE.location}</div>
+            <h1 aria-label={SITE.heroLine}>
+              {HEADLINE.map(([w, em], k) => (
+                <span key={k}>
+                  <span className="hw" aria-hidden="true">
+                    <span style={{ "--d": `${120 + k * 55}ms` }}>{em ? <em>{w}</em> : w}</span>
+                  </span>{k < HEADLINE.length - 1 ? " " : ""}
+                </span>
+              ))}
             </h1>
-          </Reveal>
-          <Reveal className="hero-side">
+          </div>
+          <div className="hero-side hero-in" style={{ "--d": "450ms" }}>
             <div className="hero-meta">
-              <span><span className="dot" />Landscape Designer at <b>Innovations Design Group</b></span>
+              <span><span className="dot dot-live" />{SITE.availability}</span>
               <span>BLA, University of Arizona</span>
               <span>{SITE.status}</span>
             </div>
@@ -218,14 +305,12 @@ function Hero() {
               <a href="#work" className="btn btn-primary">View my work <span aria-hidden>→</span></a>
               <a href="#contact" className="btn btn-ghost">Get in touch</a>
             </div>
-          </Reveal>
+          </div>
         </div>
-        <Reveal className="hero-image wipe">
-          <Image src={SITE.heroImage} alt="Rendering of a shaded, tree-lined streetscape from the Rio Rico Frontage Road project" fill priority sizes="(max-width: 1200px) 100vw, 1100px" />
-          <span className="hero-caption">Rio Rico Frontage Road — ASLA submission</span>
-        </Reveal>
+        <HeroCarousel holding={!!view} onOpen={(k) => setView({ items: heroItems, start: k, title: "Featured work" })} />
       </div>
-      <Marquee />
+      <Marquee onOpen={(k) => setView({ items: stripItems, start: k, title: "Selected boards" })} />
+      {view && <Lightbox items={view.items} start={view.start} title={view.title} onClose={() => setView(null)} />}
     </section>
   );
 }
@@ -237,7 +322,7 @@ function About() {
       <Divider seed={1} />
       <div className="wrap about-grid">
         <Reveal className="portrait wipe">
-          <Image src={SITE.headshot} alt="Chase Linzey" fill sizes="(max-width: 960px) 380px, 420px" />
+          <Photo src={SITE.headshot} alt="Chase Linzey" fill sizes="(max-width: 640px) 100vw, (max-width: 960px) 380px, 420px" />
         </Reveal>
         <Reveal className="about-text">
           <Eyebrow id="about" />
@@ -302,94 +387,94 @@ function Experience() {
   );
 }
 
-// ── Lightbox (full-screen single image) ──────────────────────
-function Lightbox({ images, start, onClose, title }) {
-  const [i, setI] = useState(start);
-  const n = images.length;
-  const go = useCallback((d) => setI((v) => (v + d + n) % n), [n]);
-  useEffect(() => {
-    const k = (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-      if (e.key === "ArrowRight") go(1);
-      if (e.key === "ArrowLeft") go(-1);
-    };
-    window.addEventListener("keydown", k, true);
-    return () => window.removeEventListener("keydown", k, true);
-  }, [go, onClose]);
-  useLockScroll(true);
-  const swipe = useSwipe(() => go(1), () => go(-1));
-  return (
-    <div className="lightbox" {...swipe} onClick={onClose} role="dialog" aria-modal="true" aria-label="Image viewer">
-      <button className="close" onClick={onClose} aria-label="Close">✕</button>
-      {n > 1 && <span className="counter">{i + 1} / {n}</span>}
-      {n > 1 && <button className="arrow l" onClick={(e) => { e.stopPropagation(); go(-1); }} aria-label="Previous">‹</button>}
-      <div className="lightbox-img" onClick={(e) => e.stopPropagation()}>
-        <Image src={images[i]} alt={`${title} — image ${i + 1}`} fill sizes="94vw" quality={85} />
-      </div>
-      {n > 1 && <button className="arrow r" onClick={(e) => { e.stopPropagation(); go(1); }} aria-label="Next">›</button>}
-    </div>
-  );
-}
-
 // ── Project modal ────────────────────────────────────────────
-function ProjectModal({ p, onClose }) {
+function ProjectModal({ p, onClose, morphing }) {
   const [i, setI] = useState(0);
   const [zoom, setZoom] = useState(null);
+  const [closing, setClosing] = useState(false);
   const n = p.images.length;
   const go = useCallback((d) => setI((v) => (v + d + n) % n), [n]);
-  const thumbRef = useRef(null);
+  const thumbRef = useRef(null), panel = useRef(null);
   const swipe = useSwipe(() => go(1), () => go(-1));
   useLockScroll(true);
+  useDialogFocus(panel);
+
+  const close = useCallback(() => {
+    if (closing) return;
+    if (canMorph() || prefersReducedMotion()) return onClose(); // the page morphs it closed
+    setClosing(true);
+    setTimeout(onClose, 220);
+  }, [closing, onClose]);
+
   useEffect(() => {
     if (zoom !== null) return;
     const k = (e) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowRight") go(1);
-      if (e.key === "ArrowLeft") go(-1);
+      if (e.key === "Escape") close();
+      if (e.key === "ArrowRight" && n > 1) go(1);
+      if (e.key === "ArrowLeft" && n > 1) go(-1);
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [go, onClose, zoom]);
+  }, [go, close, zoom, n]);
   useEffect(() => {
-    thumbRef.current?.children[i]?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    const strip = thumbRef.current, t = strip?.children[i];
+    if (!strip || !t) return;
+    // centre the active thumbnail without scrolling anything else on the page
+    strip.scrollTo({ left: t.offsetLeft - strip.clientWidth / 2 + t.clientWidth / 2, behavior: "smooth" });
   }, [i]);
 
-  return (
-    <div className="modal" onClick={onClose} role="dialog" aria-modal="true" aria-label={p.title}>
-      {zoom !== null && <Lightbox images={p.images} start={zoom} title={p.title} onClose={() => setZoom(null)} />}
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-top">
-          <div>
-            <div className="eyebrow" style={{ marginBottom: 10 }}>{p.subtitle}</div>
-            <h3>{p.title}</h3>
+  const near = new Set([i, (i + 1) % n, (i - 1 + n) % n]);
+  return createPortal(
+    <>
+      <div className={`modal ${closing ? "is-closing" : ""} ${morphing ? "is-morphing" : ""}`} onClick={close}>
+        <div className="modal-panel" ref={panel} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={p.title}>
+          <div className="modal-top">
+            <div>
+              <div className="eyebrow" style={{ marginBottom: 10 }}>{p.subtitle}</div>
+              <h3>{p.title}</h3>
+            </div>
+            <button className="close" onClick={close} aria-label="Close project" data-autofocus>✕</button>
           </div>
-          <button className="close" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-        <div className="viewer" {...swipe}>
-          {n > 1 && <span className="counter">{i + 1} / {n}</span>}
-          {n > 1 && <button className="arrow l" onClick={() => go(-1)} aria-label="Previous image">‹</button>}
-          <Image key={p.images[i]} src={p.images[i]} alt={`${p.title} — board ${i + 1}`} fill sizes="(max-width: 1100px) 100vw, 1040px" onClick={() => setZoom(i)} />
-          {n > 1 && <button className="arrow r" onClick={() => go(1)} aria-label="Next image">›</button>}
-        </div>
-        {n > 1 && (
-          <div className="thumbs" ref={thumbRef}>
-            {p.images.map((src, j) => (
-              <button key={src} className={`thumb ${j === i ? "on" : ""}`} onClick={() => setI(j)} aria-label={`Show image ${j + 1}`}>
-                <Image src={src} alt="" fill sizes="96px" />
+          <div className="viewer" style={{ viewTransitionName: "project-media" }} {...swipe}>
+            {p.images.map((src, j) => near.has(j) && (
+              <button key={src} className={`viewer-slide ${j === i ? "on" : ""}`} onClick={() => setZoom(j)}
+                tabIndex={j === i ? 0 : -1} aria-hidden={j !== i} aria-label={`Open board ${j + 1} full screen`}>
+                <Image src={src} alt={`${p.title} — board ${j + 1}`} fill sizes="(max-width: 1100px) 100vw, 1040px" priority={j === 0} />
               </button>
             ))}
+            {n > 1 && <span className="counter">{i + 1} / {n}</span>}
+            <span className="viewer-hint" aria-hidden="true">Click to enlarge</span>
+            {n > 1 && <button className="arrow l" onClick={() => go(-1)} aria-label="Previous image">‹</button>}
+            {n > 1 && <button className="arrow r" onClick={() => go(1)} aria-label="Next image">›</button>}
           </div>
-        )}
-        <div className="modal-body">
-          <div>{p.description.map((d, j) => <p key={j}>{d}</p>)}</div>
-          <dl className="facts">
-            <div><dt>Location</dt><dd>{p.location}</dd></div>
-            <div><dt>Size</dt><dd>{p.size}</dd></div>
-            <div><dt>Date</dt><dd>{p.date}</dd></div>
-          </dl>
+          {n > 1 && (
+            <div className="thumbs" ref={thumbRef}>
+              {p.images.map((src, j) => (
+                <button key={src} className={`thumb ${j === i ? "on" : ""}`} onClick={() => setI(j)} aria-label={`Show image ${j + 1}`} aria-current={j === i}>
+                  <Photo src={src} alt="" fill sizes="96px" />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="modal-body">
+            <div>{p.description.map((d, j) => <p key={j}>{d}</p>)}</div>
+            <dl className="facts">
+              <div><dt>Location</dt><dd>{p.location}</dd></div>
+              <div><dt>Size</dt><dd>{p.size}</dd></div>
+              <div><dt>Date</dt><dd>{p.date}</dd></div>
+            </dl>
+          </div>
         </div>
       </div>
-    </div>
+      {zoom !== null && (
+        <Lightbox
+          items={p.images.map((src, j) => ({ src, alt: `${p.title} — board ${j + 1}` }))}
+          start={zoom} title={p.title}
+          onClose={() => setZoom(null)}
+        />
+      )}
+    </>,
+    document.body
   );
 }
 
@@ -397,9 +482,42 @@ function ProjectModal({ p, onClose }) {
 function Work() {
   const [filter, setFilter] = useState("all");
   const [open, setOpen] = useState(null);
-  const gridRef = useRef(null);
+  const [morph, setMorph] = useState(null); // project id whose cover is morphing
+  const gridRef = useRef(null), pill = useRef(null);
   useEffect(() => { gridRef.current?.scrollTo({ left: 0 }); }, [filter]);
   const list = filter === "all" ? SITE.projects : SITE.projects.filter((p) => p.tags.includes(filter));
+  const regular = list.filter((q) => !(q.featured && filter === "all"));
+
+  const changeFilter = (v) => {
+    if (v === filter) return;
+    const g = gridRef.current;
+    if (!canMorph() || !g) return setFilter(v);
+    g.classList.add("vt-cards");
+    const t = document.startViewTransition(() => flushSync(() => setFilter(v)));
+    t.finished.finally(() => g.classList.remove("vt-cards"));
+  };
+  const openProject = (p) => {
+    if (!canMorph()) { setMorph(null); return setOpen(p); }
+    flushSync(() => setMorph(p.id));
+    const t = document.startViewTransition(() => flushSync(() => setOpen(p)));
+    t.finished.finally(() => setMorph(null));
+  };
+  const closeProject = () => {
+    if (!open) return;
+    if (!canMorph()) return setOpen(null);
+    const id = open.id;
+    const t = document.startViewTransition(() => flushSync(() => { setMorph(id); setOpen(null); }));
+    t.finished.finally(() => setMorph(null));
+  };
+
+  // "View project" label that follows the cursor over cards (mouse only)
+  const movePill = (e) => {
+    const el = pill.current; if (!el || e.pointerType !== "mouse") return;
+    el.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+    el.classList.toggle("on", !!e.target.closest?.(".card"));
+  };
+  const hidePill = () => pill.current?.classList.remove("on");
+
   return (
     <section className="section" id="work">
       <Divider seed={3} />
@@ -411,20 +529,21 @@ function Work() {
           </div>
           <div className="filters" role="group" aria-label="Filter projects">
             {FILTERS.map((f) => (
-              <button key={f.value} className={`filter ${filter === f.value ? "on" : ""}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
+              <button key={f.value} className={`filter ${filter === f.value ? "on" : ""}`} aria-pressed={filter === f.value} onClick={() => changeFilter(f.value)}>
                 {f.label}
               </button>
             ))}
           </div>
         </Reveal>
-        <div className="grid" ref={gridRef}>
+        <div className="grid" ref={gridRef} onPointerMove={movePill} onPointerLeave={hidePill}>
           {list.map((p, idx) => {
-            const regular = list.filter((q) => !(q.featured && filter === "all"));
             const featured = (p.featured && filter === "all") || (regular.length % 2 === 1 && idx === list.length - 1);
+            const named = morph === p.id && open?.id !== p.id;
             return (
-              <Reveal as="button" key={p.id} className={`card ${featured ? "featured" : ""}`} onClick={() => setOpen(p)} style={{ "--d": `${(idx % 2) * 90}ms` }}>
-                <div className="card-img">
-                  <Image src={p.images[0]} alt="" fill sizes={featured ? "(max-width: 1200px) 100vw, 1100px" : "(max-width: 820px) 100vw, 550px"} />
+              <Reveal as="button" key={p.id} className={`card ${featured ? "featured" : ""}`} onClick={() => openProject(p)}
+                style={{ "--d": `${(idx % 2) * 90}ms`, "--vtn": `card-${p.id}` }} aria-label={`Open project: ${p.title}`}>
+                <div className="card-img" style={named ? { viewTransitionName: "project-media" } : undefined}>
+                  <Photo src={p.images[0]} alt="" fill sizes={featured ? "(max-width: 1200px) 100vw, 1100px" : "(max-width: 640px) 84vw, (max-width: 820px) 100vw, 550px"} />
                   {p.featured && <span className="card-badge">Capstone</span>}
                   {p.images.length > 1 && <span className="card-count">{p.images.length} images</span>}
                 </div>
@@ -441,7 +560,8 @@ function Work() {
         </div>
         <div className="work-swipe" aria-hidden="true">Swipe to see all {list.length} projects <span>→</span></div>
       </div>
-      {open && <ProjectModal p={open} onClose={() => setOpen(null)} />}
+      <div className="cursor-pill" ref={pill} aria-hidden="true"><span>View project</span></div>
+      {open && <ProjectModal p={open} morphing={morph !== null} onClose={closeProject} />}
     </section>
   );
 }
@@ -461,7 +581,7 @@ function Field() {
         <div className="field">
           {SITE.processPhotos.map((src, i) => (
             <button key={src} className="field-item" onClick={() => setZoom(i)} aria-label={`Open photo ${i + 1}`}>
-              <Image src={src} alt={`Process photo ${i + 1}`} width={800} height={i === 0 || i === 7 ? 1067 : i === 6 ? 800 : 600} sizes="(max-width: 600px) 100vw, 400px" />
+              <Photo src={src} alt={`Process photo ${i + 1}`} width={800} height={i === 0 || i === 7 ? 1067 : i === 6 ? 800 : 600} sizes="(max-width: 640px) 50vw, 400px" />
             </button>
           ))}
         </div>
@@ -476,7 +596,7 @@ function Field() {
           </div>
         </Reveal>
       </div>
-      {zoom !== null && <Lightbox images={SITE.processPhotos} start={zoom} title="Process" onClose={() => setZoom(null)} />}
+      {zoom !== null && <Lightbox items={SITE.processPhotos.map((src, i) => ({ src, alt: `Process photo ${i + 1}` }))} start={zoom} title="In the field" onClose={() => setZoom(null)} />}
     </section>
   );
 }
@@ -509,9 +629,9 @@ function Teaser() {
           <div className="teaser-text">
             <Eyebrow id="playground" />
             <h2>Got a minute? <em>Play with a few landscape systems.</em></h2>
-            <p>A side project of small interactive sketches: sculpt terrain and watch the runoff, cast tree shade across a plaza, grow a branching tree, and more.</p>
+            <p>A side project of small interactive sketches: sculpt terrain and watch the runoff, send a storm through a rain garden, paint a block and feel the heat, watch a planting plan grow in, and more.</p>
             <div className="teaser-list">
-              {["Terrain & Runoff", "Sun & Shade", "Grow a Tree", "Phyllotaxis", "Flocking"].map((t) => <span className="chip" key={t}>{t}</span>)}
+              {["Terrain & Runoff", "Sun & Shade", "Rain Garden", "Urban Heat", "Planting Over Time", "Grow a Tree", "Phyllotaxis", "Flocking"].map((t) => <span className="chip" key={t}>{t}</span>)}
             </div>
             <span className="btn btn-primary" style={{ alignSelf: "flex-start" }}>Open the playground <span aria-hidden>→</span></span>
           </div>
